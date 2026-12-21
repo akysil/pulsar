@@ -1,0 +1,112 @@
+# Written by the open-source factory (npm run review / verify): never part of a PR.
+name: factory-checks
+on:
+  push:
+    branches: ['factory-checks/**']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 215
+    env:
+      FC_BASE: 79e4f1ec421aff1e50f8bdf26a956b201c41bc43
+      FC_BASE_BRANCH: "master"
+      FC_BODY: "Rml4ZXMgIzE3NDcuCgpXaGVuIHRoZSByZWNvdmVyeSBkaWFsb2cgdG9vayBmb2N1cywgdGhlIGVtcHR5IHdpbmRvdyBjb3VsZCBjbGFpbSB0aGUgcHJvamVjdCdzIHN0YXRlIGtleSBhbmQgb3ZlcndyaXRlIGl0cyBzYXZlZCBzZXNzaW9uLiBJIGNoYW5nZWQgd2luZG93IHNlcmlhbGl6YXRpb24gdG8gdXNlIHRoZSBmb2xkZXJzIHRoZSB3aW5kb3cgaGFzIGFscmVhZHkgYWRvcHRlZC4gQ2hvb3Npbmcg4oCcT3BlbiBpbiBuZXcgd2luZG93IGFuZCByZWNvdmVyIHN0YXRl4oCdIG5vdyByZXN0b3JlcyB0aGUgb3JpZ2luYWwgdGFicyBhbmQgdW5zYXZlZCB0ZXh0LgoKSSBhZGRlZCBhIHJlZ3Jlc3Npb24gc3BlYyBmb3Igc2F2aW5nIG9uIGJsdXIuIEFsbCAxMjkgbWFpbi1wcm9jZXNzIGFwcGxpY2F0aW9uIGFuZCBzdGF0ZS1rZXkgdGVzdHMgcGFzcy4="
+      NX_DAEMON: 'false'
+    steps:
+      - name: machine
+        run: df -h / || true; nproc; free -g || true
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the tree to verify
+        run: |
+          git checkout --detach HEAD^
+          git update-ref "refs/remotes/origin/$FC_BASE_BRANCH" "$FC_BASE"
+          git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$FC_BASE_BRANCH"
+          echo "tree $(git rev-parse 'HEAD^{tree}') on $(git merge-base HEAD "origin/$FC_BASE_BRANCH")"
+          git config --global user.name "$(git log -1 --format=%an)"
+          git config --global user.email "$(git log -1 --format=%ae)"
+          git fetch --quiet --force --tags https://github.com/pulsar-edit/pulsar || echo "upstream's tags could not be fetched"
+          mkdir -p "$RUNNER_TEMP/fc/res"
+          if [ -n "$FC_BODY" ]; then echo "$FC_BODY" | base64 -d > "$RUNNER_TEMP/fc/pr-body.md"; echo "PR_BODY_FILE=$RUNNER_TEMP/fc/pr-body.md" >> "$GITHUB_ENV"; fi
+          cat > "$RUNNER_TEMP/fc/run.sh" <<'FACTORY_EOF'
+          i=$1
+          r="$RUNNER_TEMP/fc/res"
+          echo "$FC_NAME" | base64 -d > "$r/$i.name"
+          echo "$FC_CMD" | base64 -d > "$RUNNER_TEMP/fc/cmd-$i.sh"
+          echo "$ $(cat "$RUNNER_TEMP/fc/cmd-$i.sh")"
+          s=$(date +%s)
+          bash "$RUNNER_TEMP/fc/cmd-$i.sh" 2>&1 | tee "$r/$i.out"
+          c=${PIPESTATUS[0]}
+          echo "$c" > "$r/$i.code"
+          if [ "$c" -ne 0 ]; then
+            echo "::warning::$(cat "$r/$i.name") failed (exit $c); running it once more"
+            bash "$RUNNER_TEMP/fc/cmd-$i.sh" 2>&1 | tee "$r/$i.rerun.out"
+            echo "${PIPESTATUS[0]}" > "$r/$i.rerun.code"
+          fi
+          echo $(( $(date +%s) - s )) > "$r/$i.seconds"
+          exit 0
+          FACTORY_EOF
+          cat > "$RUNNER_TEMP/fc/setup.sh" <<'FACTORY_EOF'
+          i=$1
+          r="$RUNNER_TEMP/fc/res"
+          echo "$FS_CMD" | base64 -d > "$RUNNER_TEMP/fc/setup-$i.sh"
+          unset FS_CMD
+          bash --noprofile --norc -eo pipefail "$RUNNER_TEMP/fc/setup-$i.sh" 2>&1 | tee "$r/setup-$i.out"
+          c=${PIPESTATUS[0]}
+          echo "$c" > "$r/setup-$i.code"
+          [ "$c" -eq 0 ] || echo "::warning::setup step failed (exit $c)"
+          exit 0
+          FACTORY_EOF
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.21.1"
+      - name: package managers
+        run: corepack enable || true
+      - name: "setup 1: Install build dependencies"
+        id: setup0
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 40
+        env: {"FS_CMD":"c3VkbyBhcHQtZ2V0IHVwZGF0ZSAmJiBzdWRvIGFwdC1nZXQgaW5zdGFsbCAteSBsaWJ4MTEtZGV2IGxpYnhrYmZpbGUtZGV2IHBrZy1jb25maWcgbGlic2VjcmV0LTEtZGV2IGxpYm5jdXJzZXN3NS1kZXYgbGliZ2RibS1kZXYgbGliYzYtZGV2IGxpYmZmaS1kZXYgbGlid2F5bGFuZC1kZXYgbGlieGtiY29tbW9uLWRldiBsaWJ4a2Jjb21tb24teDExLWRldiBsaWJ4a2Jjb21tb24wIHhrYi1kYXRhIHB5dGhvbjMtcGlw"}
+        shell: bash
+        run: bash "$RUNNER_TEMP/fc/setup.sh" 0
+      - name: "setup 2: Install Python setuptools"
+        id: setup1
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 40
+        env: {"FS_CMD":"cHl0aG9uMyAtbSBwaXAgaW5zdGFsbCBzZXR1cHRvb2xzIC0tYnJlYWstc3lzdGVtLXBhY2thZ2Vz"}
+        shell: bash
+        run: bash "$RUNNER_TEMP/fc/setup.sh" 1
+      - name: "setup 3: Set Playwright download host"
+        id: setup2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 40
+        env: {"FS_CMD":"ZWNobyAiUExBWVdSSUdIVF9ET1dOTE9BRF9IT1NUPWh0dHBzOi8vY2RuLnBsYXl3cmlnaHQuZGV2IiA+PiAiJEdJVEhVQl9FTlYi"}
+        shell: bash
+        run: bash "$RUNNER_TEMP/fc/setup.sh" 2
+      - name: "tracked files as committed (setup before)"
+        if: ${{ !cancelled() }}
+        run: git reset --hard --quiet
+      - name: "check 1: install"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: aW5zdGFsbA==
+          FC_CMD: eWFybiBpbnN0YWxsIC0taWdub3JlLWVuZ2luZXM=
+        run: bash "$RUNNER_TEMP/fc/run.sh" 0
+      - name: results
+        if: always()
+        run: |
+          df -h / || true
+          cd "$RUNNER_TEMP/fc/res" && for f in *.out; do [ -f "$f" ] && tail -c 200000 "$f" > "$f.tail" && mv "$f.tail" "$f"; done; ls -la
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: factory-checks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fc/res
+          retention-days: 7
