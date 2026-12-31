@@ -1672,8 +1672,8 @@ module.exports = class AtomApplication extends EventEmitter {
       windows: windows
         .filter(window => !window.isSpec)
         .map(window => ({
-          projectRoots: window.projectRoots,
-          stateKey: getStateKey(window, window.projectRoots)
+          projectRoots: window.loadSettings.initialProjectRoots,
+          stateKey: getStateKey(window, window.loadSettings.initialProjectRoots)
         }))
     };
     state.windows.reverse();
