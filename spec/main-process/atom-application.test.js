@@ -1166,6 +1166,21 @@ describe('AtomApplication', function() {
       await promise;
     });
 
+    it('omits pending project roots and their state key on blur', async function() {
+      const [w] = await scenario.launch(parseCommandLine([]));
+      const app = scenario.getApplication(0);
+      const root = scenario.convertRootPath('a');
+      w.openLocations([{ pathToOpen: root, isDirectory: true }]);
+
+      const saved = emitterEventPromise(app, 'application:did-save-state');
+      w.browserWindow.emit('blur');
+      await saved;
+
+      assert.deepEqual(app.storageFolder.store.lastCall.args[1].windows, [
+        { projectRoots: [], stateKey: null }
+      ]);
+    });
+
     it('assigns unique state keys to two windows sharing the same project root', async function() {
       await scenario.launch(parseCommandLine(['a']));
 
@@ -1434,6 +1449,7 @@ class StubWindow extends EventEmitter {
     ) {
       this.openLocations(locationsToOpen);
     }
+    this.loadSettings.initialProjectRoots = this.projectRoots || [];
   }
 
   openPath(pathToOpen, initialLine, initialColumn) {
